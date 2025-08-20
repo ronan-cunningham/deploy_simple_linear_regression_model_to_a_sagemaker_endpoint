@@ -14,29 +14,86 @@ The workflow is managed with a `Makefile` to keep steps repeatable.
    make package
    ```
 
-**Bootstrap S3 bucket**
+2. **Bootstrap S3 bucket**
 
-```
+   ```
 	make create_bucket
+   ```
+
+3. **Upload model**
+   ```
+   make upload
+   ```
+
+4. **Deploy endpoint**
+
+   ```
+   make deploy_full
+   ```
+
+5. **Test Endpoint**
+
+   ```
+   make invoke
+   ```
+
+# How It Works
+
+The project builds, packages, and deploys a simple scikit-learn linear regression model to SageMaker.
+
+train.py fits the model and saves it as model.joblib.
+
+The model and inference script (code/app.py) are packaged into a .tar.gz.
+
+CloudFormation provisions the S3 bucket, IAM roles, and SageMaker endpoint.
+
+The endpoint exposes /ping for health checks and /invocations for predictions.
+
+Logs flow to CloudWatch for observability.
+
+```
+                 +------------------+
+                 |   train.py       |
+                 |  (scikit-learn)  |
+                 +--------+---------+
+                          |
+                          v
+                 +------------------+
+                 |  model.joblib    |
+                 |  + code/app.py   |
+                 +--------+---------+
+                          |
+                  package & tar.gz
+                          |
+                          v
+                 +------------------+
+                 |   S3 Bucket      |
+                 | (model.tar.gz)   |
+                 +--------+---------+
+                          |
+                  CloudFormation deploy
+                          |
+                          v
+        +-----------------+-----------------+
+        |  SageMaker Model / Endpoint       |
+        |  (scikit-learn 1.2 container)     |
+        +-----------------+-----------------+
+                          |
+         +----------------+-----------------+
+         |                                |
+   +-----v-----+                   +------v------+
+   |  /ping    |                   | /invocations|
+   | Health    |                   | Predictions |
+   +-----------+                   +-------------+
+                          |
+                          v
+                 +------------------+
+                 | CloudWatch Logs  |
+                 +------------------+
+
+
 ```
 
-**Upload model**
-
-```
-make upload
-```
-
-**Deploy endpoint**
-
-```**Test
-make deploy_full
-```
-
-**Test Endpoint**
-
-```
-make invoke
-```
 
 #    Makefile Targets
 
