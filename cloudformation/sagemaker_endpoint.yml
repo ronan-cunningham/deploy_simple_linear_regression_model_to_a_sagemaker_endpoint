@@ -1,0 +1,261 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'SageMaker Endpoint with S3 buckets for model input/output and IAM roles'
+
+Mappings:
+  SageMakerImages:
+    us-east-1:
+      ScikitLearn: '246618743249.dkr.ecr.us-east-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3'
+    us-west-2:
+      ScikitLearn: '246618743249.dkr.ecr.us-west-2.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3'
+    eu-west-1:
+      ScikitLearn: '141502667606.dkr.ecr.eu-west-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3'
+    eu-central-1:
+      ScikitLearn: '492215442770.dkr.ecr.eu-central-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3'
+    ap-southeast-1:
+      ScikitLearn: '121021644041.dkr.ecr.ap-southeast-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3'
+
+Parameters:
+  # ModelName:
+  #   Type: String
+  #   Default: 'simple-text-classifier'
+  #   Description: 'Name for the SageMaker model'
+  ModelDataUrl:
+    Type: String
+    Description: 'URL to the model data'
+    Default: 'v1'
+  ModelVersion:
+    Type: String
+    Default: 'v1'
+    Description: 'Model version timestamp - automatically set by deployment script (e.g., 20250818-183045)'
+  
+  # EndpointName:
+  #   Type: String
+  #   Default: 'simple-text-classifier-endpoint'
+  #   Description: 'Name for the SageMaker endpoint'
+  
+  InstanceType:
+    Type: String
+    Default: 'ml.t2.medium'
+    AllowedValues:
+      - 'ml.t2.medium'
+      - 'ml.m5.large'
+      - 'ml.m5.xlarge'
+      - 'ml.c5.large'
+      - 'ml.c5.xlarge'
+      - ml.t3.medium
+    Description: 'Instance type for the SageMaker endpoint'
+  
+  Environment:
+    Type: String
+    Default: 'dev'
+    Description: 'Environment name'
+
+  DeploymentMode:
+    Type: String
+    Default: 'full'
+    AllowedValues: ['buckets-only', 'full']
+    Description: 'Deploy only S3 buckets or full SageMaker stack'
+
+Conditions:
+  DeployFullStack: !Equals [!Ref DeploymentMode, 'full']
+  # DeployBucketsOnly: !Equals [!Ref DeploymentMode, 'buckets-only']
+
+Resources:
+  #############
+  # S3 BUCKET  #
+  #############
+  
+  # Single bucket for all SageMaker data (input, output, model artifacts)
+  SageMakerBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${AWS::StackName}-sagemaker-${Environment}-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 30
+      Tags:
+        - Key: Purpose
+          Value: SageMakerAllData
+        - Key: Environment
+          Value: !Ref Environment
+
+  ##############
+  # IAM ROLES  #
+  ##############
+  
+  # SageMaker execution role
+  SageMakerExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: DeployFullStack
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-SageMakerExecutionRole-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSageMakerFullAccess
+      Policies:
+        - PolicyName: S3BucketAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub '${SageMakerBucket.Arn}/*'
+                  - !GetAtt SageMakerBucket.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/*'
+      Tags:
+        - Key: Purpose
+          Value: SageMakerExecution
+        - Key: Environment
+          Value: !Ref Environment
+
+
+
+  ##################
+  # SAGEMAKER MODEL #
+  ##################
+  
+  # SageMaker Model (using a pre-built scikit-learn container)
+  SageMakerModel:
+    Type: AWS::SageMaker::Model
+    Condition: DeployFullStack
+    Properties:
+      ModelName: !Sub '${AWS::StackName}-model-${Environment}-${ModelVersion}'
+      ExecutionRoleArn: !GetAtt SageMakerExecutionRole.Arn
+      PrimaryContainer:
+        # Using scikit-learn container for S3-based processing
+        Image: !FindInMap [SageMakerImages, !Ref 'AWS::Region', ScikitLearn]
+        ModelDataUrl: !Ref ModelDataUrl
+        Environment:
+          SAGEMAKER_PROGRAM: app.py
+          SAGEMAKER_SUBMIT_DIRECTORY: /opt/ml/model/code
+          SAGEMAKER_BUCKET: !Ref SageMakerBucket
+      Tags:
+        - Key: Purpose
+          Value: S3BatchProcessing
+        - Key: Environment
+          Value: !Ref Environment
+
+  # SageMaker Endpoint Configuration
+  SageMakerEndpointConfig:
+    Type: AWS::SageMaker::EndpointConfig
+    Condition: DeployFullStack
+    Properties:
+      EndpointConfigName: !Sub '${AWS::StackName}-config-${Environment}-${ModelVersion}'
+      ProductionVariants:
+        - ModelName: !GetAtt SageMakerModel.ModelName
+          VariantName: primary
+          InitialInstanceCount: 1
+          InstanceType: !Ref InstanceType
+          InitialVariantWeight: 1
+      Tags:
+        - Key: Purpose
+          Value: TextClassification
+        - Key: Environment
+          Value: !Ref Environment
+
+  # SageMaker Endpoint
+  SageMakerEndpoint:
+    Type: AWS::SageMaker::Endpoint
+    Condition: DeployFullStack
+    Properties:
+      EndpointName: !Sub '${AWS::StackName}-endpoint-${Environment}'
+      EndpointConfigName: !GetAtt SageMakerEndpointConfig.EndpointConfigName
+      Tags:
+        - Key: Purpose
+          Value: TextClassification
+        - Key: Environment
+          Value: !Ref Environment
+  SageMakerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DeployFullStack
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/sagemaker/Endpoints/${AWS::StackName}-endpoint-${Environment}"
+      RetentionInDays: 14
+      Tags:
+        - Key: Purpose
+          Value: SageMakerEndpointLogs
+        - Key: Environment
+          Value: !Ref Environment
+
+  ##################
+  # CLOUDWATCH LOGS #
+  ##################
+  
+  # SageMakerLogGroup:
+  #   Type: AWS::Logs::LogGroup
+  #   Properties:
+  #     LogGroupName: !Sub '/aws/sagemaker/Endpoints/${AWS::StackName}-endpoint-${Environment}'
+  #     RetentionInDays: 14
+  #     Tags:
+  #       - Key: Purpose
+  #         Value: SageMakerEndpointLogs
+  #       - Key: Environment
+  #         Value: !Ref Environment
+
+Outputs:
+  SageMakerBucketName:
+    Description: 'S3 bucket for all SageMaker data (input, output, model artifacts)'
+    Value: !Ref SageMakerBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-SageMakerBucket'
+      
+  SageMakerEndpointName:
+    Condition: DeployFullStack
+    Description: 'SageMaker endpoint name'
+    Value: !GetAtt SageMakerEndpoint.EndpointName
+    Export:
+      Name: !Sub '${AWS::StackName}-EndpointName'
+      
+  SageMakerEndpointUrl:
+    Condition: DeployFullStack
+    Description: 'SageMaker endpoint URL for API calls'
+    Value: !Sub 'https://runtime.sagemaker.${AWS::Region}.amazonaws.com/endpoints/${SageMakerEndpoint.EndpointName}/invocations'
+    Export:
+      Name: !Sub '${AWS::StackName}-EndpointUrl'
+      
+  SageMakerExecutionRoleArn:
+    Condition: DeployFullStack
+    Description: 'SageMaker execution role ARN'
+    Value: !GetAtt SageMakerExecutionRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ExecutionRoleArn'
+    
+
+  SageMakerLogGroupName:
+    Condition: DeployFullStack
+    Description: 'CloudWatch log group for SageMaker endpoint'
+    Value: !Ref SageMakerLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-SageMakerLogGroup'

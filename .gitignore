@@ -1,0 +1,81 @@
+# -------------------------
+# Python
+# -------------------------
+__pycache__/
+*.py[cod]
+*.pyo
+*.so
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+pip-wheel-metadata/
+*.log
+
+# Virtual environments
+.venv/
+venv/
+env/
+*.swp
+
+# -------------------------
+# SageMaker project artifacts
+# -------------------------
+# Local training / packaging outputs
+sagemaker-min/model.joblib
+sagemaker-min/model.tar.gz
+sagemaker-min/code/__pycache__/
+
+# Timestamps, bucket, endpoint cache
+.orig_timestamp
+.sagemaker_bucket
+.endpoint_name
+.endpoint_url
+
+# -------------------------
+# Docker
+# -------------------------
+.dockerignore
+*.tar
+*.img
+*.pid
+
+# -------------------------
+# OS / Editor junk
+# -------------------------
+.DS_Store
+Thumbs.db
+*.tmp
+*~
+.vscode/
+.idea/
+
+# -------------------------
+# AWS / Credentials (never commit!)
+# -------------------------
+.aws/
+*.pem
+*.key
+*.crt
+
+# -------------------------
+# Misc
+# -------------------------
+# Temporary curl responses
+response.json
+# -------------------------
+# SageMaker packaged models
+# -------------------------
+# Ignore all model tarballs with timestamped names
+sagemaker-min/model-*.tar.gz
+
+# Ignore the default model tarball if created without timestamp
+sagemaker-min/model.tar.gz
+
+# Ignore trained artifacts
+sagemaker-min/model.joblib
+
+# Keep code but drop caches
+sagemaker-min/code/__pycache__/
+
